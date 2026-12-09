@@ -1,0 +1,8 @@
+answer_relevancy:
+  threshold: 0.80
+
+faithfulness:
+  threshold: 0.85
+
+hallucination:
+  threshold: 0.90
