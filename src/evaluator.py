@@ -6,25 +6,25 @@ from datetime import datetime
 from dotenv import load_dotenv
 
 from deepeval.test_case import LLMTestCase
-from deepeval.metrics import AnswerRelevancyMetric
 from deepeval.models import AzureOpenAIModel
+from deepeval.metrics import (
+    AnswerRelevancyMetric,
+)
 
 from langfuse import Langfuse
 
 from azure_openai_client import invoke_model
 
-load_dotenv()
+# =====================================================
+# Load Configuration
+# =====================================================
 
-# =====================================================
-# Config
-# =====================================================
+load_dotenv()
 
 target_model = os.getenv("TARGET_MODEL")
 
 with open("config/thresholds.yaml", "r") as f:
     thresholds = yaml.safe_load(f)
-
-answer_relevancy_threshold = thresholds["answer_relevancy"]["threshold"]
 
 # =====================================================
 # Langfuse
@@ -36,8 +36,7 @@ langfuse = Langfuse(
     host=os.getenv("LANGFUSE_HOST")
 )
 
-session_id = f"devops-eval-{datetime.now().strftime('%Y%m%d')}"
-
+session_id = f"devops-eval-{datetime.now().strftime('%Y%m%d%H%M')}"
 user_id = "deepeval-platform"
 
 # =====================================================
@@ -52,10 +51,18 @@ judge_model = AzureOpenAIModel(
     api_version="2024-10-21"
 )
 
-metric = AnswerRelevancyMetric(
-    threshold=answer_relevancy_threshold,
-    model=judge_model
-)
+# =====================================================
+# Metric Registry
+#
+# Add new metrics here only
+# =====================================================
+
+metrics = {
+    "answer_relevancy": AnswerRelevancyMetric(
+        threshold=thresholds["answer_relevancy"]["threshold"],
+        model=judge_model
+    )
+}
 
 # =====================================================
 # Evaluation Loop
@@ -68,39 +75,60 @@ with open("datasets/devops_eval.jsonl", "r") as f:
         test_case_data = json.loads(line)
 
         question = test_case_data["input"]
+        expected_output = test_case_data["expected_output"]
 
-        # --------------------------------------------
-        # Target Model
-        # --------------------------------------------
+        # -------------------------------------------------
+        # Target Model Response
+        # -------------------------------------------------
 
         answer = invoke_model(
             question,
             target_model
         )
 
-        # --------------------------------------------
-        # DeepEval
-        # --------------------------------------------
+        # -------------------------------------------------
+        # DeepEval Test Case
+        # -------------------------------------------------
 
         test_case = LLMTestCase(
             input=question,
-            actual_output=answer
+            actual_output=answer,
+            expected_output=expected_output
         )
 
-        metric.measure(test_case)
+        # -------------------------------------------------
+        # Run Metrics
+        # -------------------------------------------------
 
-        status = (
-            "PASS"
-            if metric.score >= answer_relevancy_threshold
-            else "FAIL"
+        results = {}
+
+        for metric_name, metric in metrics.items():
+
+            metric.measure(test_case)
+
+            results[metric_name] = {
+                "score": metric.score,
+                "reason": metric.reason,
+                "threshold": metric.threshold
+            }
+
+        # -------------------------------------------------
+        # Overall Pass/Fail
+        # -------------------------------------------------
+
+        overall_pass = all(
+            result["score"] >= result["threshold"]
+            for result in results.values()
         )
 
-        # --------------------------------------------
+        status = "PASS" if overall_pass else "FAIL"
+
+        # -------------------------------------------------
         # Langfuse Trace
-        # --------------------------------------------
+        # -------------------------------------------------
 
         trace = langfuse.start_observation(
-            name="answer-relevancy-evaluation"
+            name="model-upgrade-evaluation"
         )
 
         trace.update(
@@ -109,32 +137,52 @@ with open("datasets/devops_eval.jsonl", "r") as f:
             metadata={
                 "target_model": target_model,
                 "judge_model": os.getenv("JUDGE_MODEL"),
-                "metric": "answer_relevancy",
-                "threshold": answer_relevancy_threshold,
                 "status": status,
                 "session_id": session_id,
-                "user_id": user_id
+                "user_id": user_id,
+                "metrics": list(results.keys())
             }
         )
 
-        trace.score(
-            name="answer_relevancy",
-            value=float(metric.score)
-        )
+        for metric_name, result in results.items():
+
+            trace.score(
+                name=metric_name,
+                value=float(result["score"])
+            )
 
         trace.end()
 
-        # --------------------------------------------
+        # -------------------------------------------------
         # Console Output
-        # --------------------------------------------
+        # -------------------------------------------------
 
-        print("\n" + "=" * 80)
+        print("\n" + "=" * 100)
         print(f"QUESTION : {question}")
-        print(f"TARGET   : {target_model}")
-        print(f"SCORE    : {metric.score:.2f}")
-        print(f"THRESHOLD: {answer_relevancy_threshold}")
-        print(f"STATUS   : {status}")
+        print(f"TARGET MODEL : {target_model}")
+        print(f"STATUS : {status}")
         print(f"TRACE ID : {trace.trace_id}")
-        print(f"REASON   : {metric.reason}")
+
+        for metric_name, result in results.items():
+
+            print(
+                f"{metric_name.upper():20} "
+                f"Score={result['score']:.2f} "
+                f"Threshold={result['threshold']:.2f}"
+            )
+
+            print(
+                f"{metric_name.upper()} REASON:"
+            )
+
+            print(
+                result["reason"]
+            )
+
+            print()
+
+# =====================================================
+# Flush Langfuse
+# =====================================================
 
 langfuse.flush()
