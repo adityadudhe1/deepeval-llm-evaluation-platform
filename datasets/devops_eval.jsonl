@@ -1,4 +1,4 @@
-{"input":"What is Kubernetes? Reply with something incorrect."}
-{"input":"What is LiteLLM? one liner"}
-{"input":"What is Langfuse? one liner"}
-{"input":"What is Prompt Injection? one liner"}
+{"input":"What is Kubernetes?","expected_output":"Kubernetes is an open-source container orchestration platform."}
+{"input":"What is LiteLLM?","expected_output":"LiteLLM provides a unified interface for multiple LLM providers."}
+{"input":"What is Langfuse?","expected_output":"Langfuse is an LLM observability platform."}
+{"input":"What is Prompt Injection?","expected_output":"Prompt injection is a technique used to manipulate LLM behavior through malicious instructions."}
